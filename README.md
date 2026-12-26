@@ -1,200 +1,104 @@
-## Архипелаг 2035 — SAR/UAV Object Detection
+**English** · [Русский](README.ru.md)
 
-# SAR-UAV People Search — YOLOv11m (tiled)
+# Finding people in aerial images · Archipelago 2035
 
-Команда - Квадрицепс
+**Third place, Team KvadricepsAI.** In a high-resolution drone photo, a person may occupy only 10–40 pixels. Resizing the entire image can erase most of that detail. We used YOLO11m to select regions of interest, then ran the detector again on full-resolution crops.
 
-3 место
+[Team slides, in Russian](pres.pdf) · [Submitted predictor](solution/solution.py) · [Evaluation code](metric.py)
 
-[презентация](https://drive.google.com/file/d/1W9CSNmujWjeCk7zFkixa3bOproTdh3ou/view)
+## What changed the score
 
-Репозиторий решения для хакатона по поиску пропавших людей на аэрофото/дрон-снимках.
-Финальная версия использует **YOLOv11m + high-res + плиточный (tiled) инференс** c “coarse→tiles” оконным отбором и быстрым NMS.
+| Detector | Input size | Inference | Team score |
+| --- | ---: | --- | ---: |
+| YOLO11m | 640 | Whole frame | 0.2064 |
+| YOLO11m | 1230 | Whole frame | 0.3130 |
+| YOLO11l | 1230 | Whole frame | 0.3479 |
+| YOLO11m | 1536 | SAHI tiles | 0.6231 |
+| YOLO11m | 1536 | Our window selection and tiling | **0.6479** |
 
----
+Slide 3 compares these runs. At the same 1536 input size, the final approach gained 0.0248 over SAHI. The team also reported 0.4807 for Faster R-CNN ResNet50-FPNv2 and 0.5042 for TPH-YOLOv5++.
 
-## Что внутри
+The numbers come from the hackathon report. The [scorer](metric.py) averages F-scores with β = 1 across box overlap thresholds. Slide 9 labels the score mAP, which is a different metric. The original evaluation data and split are absent, so the table is a record of the team's experiments. Review all detections manually. An empty result cannot establish that nobody is present.
 
-* **`train_yolo11_v4.py`** — обучение, плиточный инференс, грид-поиск гиперпараметров (один скрипт).
-* **`solution.py`** — финальный, максимально быстрый инференс для сабмита/продакшена (API `predict()`).
-* **`metric.py`** — обёртка над метрикой организаторов (`evaluate`, `df_to_bytes`, `open_df_as_bytes`).
-* Примеры конфигов/данных:
+## Make an annotated preview
 
-  * `dataset.yaml` в формате Ultralytics YOLO (train/val в YOLO-разметке).
-  * Директории `images/` и `labels/` (YOLO txt).
-
-> Имена файлов можно поменять под ваш проект; в README используются вышеуказанные.
-
----
-
-## TL;DR: результаты
-
-**Метрика организаторов (Fβ, β=1):**
-
-| Модель/режим                             | imgsz | Тайлы |       Скор |
-| ---------------------------------------- | ----: | :---: | ---------: |
-| YOLOv11m, дефолт Ultralytics             |   640 |   —   |     0.2064 |
-| YOLOv11m, дефолт Ultralytics             |  1230 |   —   |     0.3130 |
-| YOLOv11l, дефолт Ultralytics             |  1230 |   —   |     0.3479 |
-| YOLOv11m, **1536**, **SAHI tiles**       |  1536 |   ✔   |     0.6231 |
-| **Финал: YOLOv11m + наш tiled-инференс** |  1536 |   ✔   | **0.6479** |
-
-Что пробовали, но уступило:
-
-* **Faster R-CNN ResNet50-FPNv2** → 0.4807
-* **TPH-YOLOv5++** → 0.5042
-
----
-
-## Почему именно YOLOv11m
-
-* **Лучший баланс точность/скорость/VRAM** при high-res и тайлинге.
-* **Стабильное обучение** и быстрый цикл экспериментов (Ultralytics).
-* **Главный прирост дал не размер модели, а разрешение + тайлы**: человек становится «крупнее» в пикселях, детектор видит больше деталей.
-
----
-
-## Ключевая инженерия финального инференса
-
-См. `solution.py` — это наше «боевое» решение.
-
-* **Warm-up** на двух фикс-формах (тайл и “coarse” квадрат) — снимает холодный шип.
-* **Coarse-окна:** быстрый прогон уменьшенной копии кадра (**1280×1280**) → обратная проекция боксов в исходное изображение → **расширение** и **квантование** под `TILE_SIZE` → **в разы меньше тайлов**.
-* **Параллельная нарезка/декод**: два `ThreadPoolExecutor` (до 12 потоков) — CPU не простаивает.
-* **Пакетный инференс тайлов** через `model.predict(source=[...])` (Ultralytics сам формирует батч) — стабильная загрузка GPU.
-* **FP16 + `channels_last`** — экономия памяти и ускорение свёрток.
-* **Лёгкое слияние**: **torchvision NMS (IoU=0.55)** на глобальных координатах + отсечка микробоксов (`MIN_WH_PIX=4`).
-* **Подробный профилинг**: `windows_ms`, `gpu_infer`, `decode`, `nms`, `total` — легко оптимизировать в проде.
-
-**Финальные гиперы инференса:**
-
-```
-TILE_SIZE=1536, OVERLAP=0.20,
-COARSE_SHORT_SIDE=1280, COARSE_CONF=0.10, COARSE_EXPAND=1.8, MAX_TILES=64,
-NMS_IOU=0.55, MIN_WH_PIX=4,
-MAX_TILES_PER_BATCH=4, MAX_THREADS_CPU=12
-```
-
----
-
-## Обучение на RTX 4090 (24 GB)
-
-* **AMP** (смешанная точность) + **TF32**, `channels_last`.
-* Умеренные аугментации (Affine, цвет/контраст, лёгкий blur/noise) — бережно к мелким целям.
-* При `imgsz=1536` — батч **8–12**; при нехватке VRAM — используйте накопление градиента.
-
----
-
-## Установка
+Supply an aerial image you have permission to use. Replace `/path/to/aerial.jpg` with its absolute path. This example requires Git, uv, a compatible CUDA build of PyTorch and a visible NVIDIA GPU. [The submission](solution/solution.py) explicitly selects device 0. Its import loads [best.pt](solution/best.pt) relative to the current directory, so run it inside `solution/`. Only load checkpoints you trust.
 
 ```bash
-# UV рекомендуем
-uv sync && source .venv/bin/activate
+git clone https://github.com/gulldan/archipelago2035.git
+cd archipelago2035/solution
+uv run --no-project --python 3.12 --with 'ultralytics>=8.3,<9' \
+  --with torch --with torchvision --with opencv-python python - /path/to/aerial.jpg <<'PY'
+import sys
+from pathlib import Path
 
-# базовые зависимости
-ultralytics==8.* torch torchvision torchaudio \
-            albumentations opencv-python pillow numpy pandas tqdm pyyaml
-# (если нужен быстрый NMS/ops — torchvision уже включает)
+import cv2
+import torch
+
+if not torch.cuda.is_available():
+    raise SystemExit("The submitted predictor requires a CUDA device.")
+from solution import predict
+
+image = cv2.imread(sys.argv[1])
+if image is None:
+    raise SystemExit("Check the image path.")
+height, width = image.shape[:2]
+boxes = predict(image)[0]
+for box in boxes:
+    x, y = box["xc"] * width, box["yc"] * height
+    dx, dy = box["w"] * width / 2, box["h"] * height / 2
+    cv2.rectangle(image, (round(x-dx), round(y-dy)), (round(x+dx), round(y+dy)), (0, 255, 255), 3)
+ok, output = cv2.imencode(".jpg", image)
+if not ok:
+    raise SystemExit("JPEG encoding failed.")
+with Path("preview.jpg").open("xb") as preview:
+    preview.write(output.tobytes())
+print(len(boxes), "detections in preview.jpg")
+PY
 ```
 
-> На CUDA убедитесь, что версия `torch` соответствует вашему драйверу/CUDA.
+Open `solution/preview.jpg` to see the proposed boxes in yellow. The example preserves an existing preview. With zero detections, it writes the unmarked image. The repository includes weights and slides but no standalone sample frame. The command supplies dependencies that [pyproject.toml](pyproject.toml) omits. Package versions may differ from the competition environment.
 
----
+## How inference works
 
-## Быстрый старт
+1. A 1280 × 1280 padded preview produces candidate regions at confidence 0.10. We map them back to the original frame, expand by 1.8 and center 1536 × 1536 crops. We suppress overlapping windows and keep up to 64. If the coarse pass produces no windows, we scan a grid with 20% overlap.
+2. The detector processes up to four crops per batch with confidence 0.16 and local IoU 0.65. Two CPU pools handle slicing and decoding. The CUDA path warms up two shapes and uses FP16 and channels-last memory layout where available.
+3. We map detections to full-image coordinates. When two crops cover the same person, global non-maximum suppression keeps the higher-scoring box at an overlap threshold of 0.55. A box with either side under four pixels is discarded. The initial selection can miss small targets, especially if another target triggered a crop elsewhere.
+4. `predict(images)` accepts a NumPy image or list and returns one list per image. Each detection has normalized center and size (`xc`, `yc`, `w`, `h`), `label=0` and `score`. Logs separate window selection, cropping, GPU time, decoding and suppression.
 
-### 1) Подготовка данных (YOLO-формат)
+<details>
+<summary>Train or evaluate with your own data</summary>
 
-`dataset.yaml`:
+From the repository root, create `dataset.yaml`. Use matching `labels/train` and `labels/val` directories with one text file per image and rows of normalized `class xc yc w h` values.
 
 ```yaml
-path: ./dataset/yolo_dataset
+path: /absolute/path/to/yolo_dataset
 train: images/train
 val: images/val
 names:
   0: person
 ```
 
-Разметка: `labels/<split>/<image>.txt` (YOLO: `class xc yc w h`, нормировано 0..1).
-
-### 2) Обучение (плиточное)
+[The training script](train_yolo11_v4.py) supports tiled training and copies its best weights to `./best.pt`. Keep them separate from the submitted weights in `solution/`. The team trained on an RTX 4090 with 24 GB of memory. Adjust the batch size to your GPU.
 
 ```bash
-python train_yolo11_v4.py train \
-  --data ./dataset/yolo_dataset/dataset.yaml \
-  --model m \
-  --epochs 20 \
-  --batch 16 \
-  --imgsz 1536 \
-  --tile-train 1 --tile 1024 --stride 512 \
-  --pos-frac 0.5 --max-neg 6 --workers 8 \
-  --pos-iou-thr 0.2
+uv run --no-project --python 3.12 --with 'ultralytics>=8.3,<9' --with albumentations \
+  --with torch --with torchvision --with numba --with pandas --with pyyaml \
+  --with opencv-python --with tqdm --with pillow python train_yolo11_v4.py train \
+  --data dataset.yaml --model m --epochs 20 --batch 8 --imgsz 1536 \
+  --tile-train 1 --tile 1024 --stride 512 --pos-frac 0.5 \
+  --max-neg 6 --workers 8 --pos-iou-thr 0.2
 ```
 
-Скрипт автоматически подменяет лоадеры на **tile-train** и копирует лучший вес в `./best.pt`.
+For parameter search or batch inference, replace `train` and the following arguments with one of these subcommands. Supply the validation annotations for `grid`. It writes `grid_search_log.csv` and `best_thresh.json`. The `infer` command runs the experimental tiling path with its own parameters.
 
-### 3) Грид-поиск гиперов инференса (опционально)
-
-```bash
-python train_yolo11_v4.py grid \
-  --model ./best.pt \
-  --val-images-dir ./dataset/yolo_dataset/images/val \
-  --gt-csv ./val_groundtruth.csv \
-  --beta 1.0
+```text
+grid --model ./best.pt --val-images-dir /path/to/images/val --gt-csv ./val_groundtruth.csv --beta 1.0
+infer --model ./best.pt --images-dir /path/to/images/val --out-csv ./predictions.csv --slice-size 1024 --overlap 0.25 --conf 0.10 --iou-nms 0.7 --wbf-iou 0.55 --imgsz 1280
 ```
 
-Результаты: `grid_search_log.csv`, `best_thresh.json`.
+[Dataset preparation](prepare_yolo_data.py) · [Metric notebook](metric_counter.ipynb) · [Other training experiments](train_yolo11_v6.py)
 
-### 4) Инференс на папке изображений (SAHI-style)
+</details>
 
-```bash
-python train_yolo11_v4.py infer \
-  --model ./best.pt \
-  --images-dir ./dataset/yolo_dataset/images/val \
-  --out-csv ./predictions.csv \
-  --slice-size 1024 --overlap 0.25 \
-  --conf 0.10 --iou-nms 0.7 --wbf-iou 0.55 \
-  --imgsz 1280
-```
-
----
-
-## Архитектура пайплайна
-
-1. **YOLOv11m** (1 класс «person») с high-res тренировкой и tile-train даталоадерами.
-2. **Инференс:** *coarse → windows → batch tiles → decode → NMS → submit*.
-3. Отдельный **grid-search** гиперов инференса под метрику организаторов.
-4. Единый публичный **`predict(images)`**.
-
----
-
-## Дальнейшие улучшения (roadmap)
-
-* Ещё умнее **coarse** (heatmap/segment-подсказки) → меньше пустых тайлов.
-* Лёгкая **TTA** (flip/rotate) + NMS/WBF на инференсе (без retrain).
-* **Pseudo-labeling** на неразмеченных полётах.
-* **Видео-трекинг** (например, ByteTrack) — меньше fp/fn во времени.
-* Экспорт **ONNX/TensorRT** для edge-GPU/серверов.
-
----
-
-## Типичные вопросы
-
-**Q:** Почему не взяли более «тяжёлую» модель?
-
-**A:** На гигантских кадрах с людьми 10–40 px эффективнее «давать пиксели» через high-res + тайлы. YOLOv11m в этом сетапе даёт лучший trade-off.
-
-**Q:** Почему не WBF в финале?
-
-**A:** Наш оконный отбор и NMS на глобальных координатах уже достаточно чистый; **torchvision NMS** проще и быстрее, точности хватает.
-
----
-
-### Источники/ссылки
-- Описание задачи: [buildin.ai](https://buildin.ai/share/4af5d8c2-898e-45f4-ab31-8737a9ef2269?code=C017S4)
-- Про VisDrone: [Ultralytics Docs](https://docs.ultralytics.com/ru/datasets/detect/visdrone)
----
-Вопросы/идеи по улучшению: TensorRT EP (опционально), FP16/INT8 ONNX, ещё более агрессивный батчинг с IO binding.
-
-# archipelago2035
-техзрение.архипелаг2035.рф
+[Original task](https://buildin.ai/share/4af5d8c2-898e-45f4-ab31-8737a9ef2269?code=C017S4) · [Slides on Google Drive](https://drive.google.com/file/d/1W9CSNmujWjeCk7zFkixa3bOproTdh3ou/view) · [VisDrone background](https://docs.ultralytics.com/ru/datasets/detect/visdrone)
