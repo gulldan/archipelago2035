@@ -8,6 +8,8 @@
 
 The last two runs use the same detector and input size. Selecting windows before cutting the image into tiles improved the score by **0.0248** over standard SAHI tiling.
 
+Maksim Kleshchenok [packaged the team’s detector for submission](https://github.com/gulldan/archipelago2035/commit/cbc4d98d66cffc260235befdf73a9b9e253ccf74), including window selection and batch processing of full-resolution crops.
+
 <details>
 <summary>All five runs and how the score was calculated</summary>
 
