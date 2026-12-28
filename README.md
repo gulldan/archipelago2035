@@ -4,9 +4,12 @@
 
 **Third place, Team KvadricepsAI.** In a high-resolution drone photo, a person may occupy only 10–40 pixels. Resizing the entire image can erase most of that detail. We used YOLO11m to select regions of interest, then ran the detector again on full-resolution crops.
 
-[Team slides, in Russian](pres.pdf) · [Submitted predictor](solution/solution.py) · [Evaluation code](metric.py)
+![Five competition scores. At the same input size, our window selection scored 0.6479 and SAHI scored 0.6231.](docs/preview/comparison-en.png)
 
-## What changed the score
+The last two runs use the same detector and input size. Selecting windows before cutting the image into tiles improved the score by **0.0248** over standard SAHI tiling.
+
+<details>
+<summary>All five runs and how the score was calculated</summary>
 
 | Detector | Input size | Inference | Team score |
 | --- | ---: | --- | ---: |
@@ -16,9 +19,13 @@
 | YOLO11m | 1536 | SAHI tiles | 0.6231 |
 | YOLO11m | 1536 | Our window selection and tiling | **0.6479** |
 
-Slide 3 compares these runs. At the same 1536 input size, the final approach gained 0.0248 over SAHI. The team also reported 0.4807 for Faster R-CNN ResNet50-FPNv2 and 0.5042 for TPH-YOLOv5++.
+The [team report on slide 3](pres.pdf#page=3) compares these runs. The team also reported 0.4807 for Faster R-CNN ResNet50-FPNv2 and 0.5042 for TPH-YOLOv5++.
 
-The numbers come from the hackathon report. The [scorer](metric.py) averages F-scores with β = 1 across box overlap thresholds. Slide 9 labels the score mAP, which is a different metric. The original evaluation data and split are absent, so the table is a record of the team's experiments. Review all detections manually. An empty result cannot establish that nobody is present.
+The numbers come from the hackathon report. The [scorer](metric.py) averages F-scores with β = 1 across box overlap thresholds. Slide 9 labels the score mAP, which is a different metric. The original evaluation data and split are absent, so the table is a record of the team's experiments.
+
+</details>
+
+Review all detections manually. An empty result cannot establish that nobody is present.
 
 ## Make an annotated preview
 
@@ -102,3 +109,5 @@ infer --model ./best.pt --images-dir /path/to/images/val --out-csv ./predictions
 </details>
 
 [Original task](https://buildin.ai/share/4af5d8c2-898e-45f4-ab31-8737a9ef2269?code=C017S4) · [Slides on Google Drive](https://drive.google.com/file/d/1W9CSNmujWjeCk7zFkixa3bOproTdh3ou/view) · [VisDrone background](https://docs.ultralytics.com/ru/datasets/detect/visdrone)
+
+[Submitted detector](solution/solution.py) · [Team slides in Russian](pres.pdf)
